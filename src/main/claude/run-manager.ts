@@ -158,17 +158,15 @@ export class RunManager extends EventEmitter {
       log(`Ignoring renderer-supplied allowedTools: ${options.allowedTools.join(',')}`)
     }
 
-    if (options.hookSettingsPath) {
-      // CLUI-scoped hook settings: the PreToolUse HTTP hook handles permissions
-      // for dangerous tools (Bash, Edit, Write, MultiEdit, WebFetch).
-      // Auto-approve safe tools so they don't trigger the permission card.
-      args.push('--settings', options.hookSettingsPath)
-    } else {
-      // Fallback: no hook server available. Fail closed: only the safe tools run.
-      // Claude Code denies Bash, Edit, Write, MultiEdit and WebFetch in -p mode
-      // because nothing can approve them.
-      log('No permission hook server — tools that need approval are denied for this run')
+    // CLUI-scoped hook settings: the PreToolUse HTTP hook handles permissions
+    // for dangerous tools (Bash, Edit, Write, MultiEdit, WebFetch, mcp__*).
+    // Without it, Claude Code would apply the user's and the project's own permission
+    // rules with no card, so a run never starts without the hook.
+    if (!options.hookSettingsPath) {
+      throw new Error('No permission hook settings for this run — refusing to start')
     }
+    args.push('--settings', options.hookSettingsPath)
+    // Auto-approve safe tools so they don't trigger the permission card.
     args.push('--allowedTools', SAFE_TOOLS.join(','))
     if (options.maxTurns) {
       args.push('--max-turns', String(options.maxTurns))

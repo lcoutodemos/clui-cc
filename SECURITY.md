@@ -33,7 +33,7 @@ CLUI also runs a small set of Bash commands without a card. The rules live in `s
 - `git`, `node`, `python`, `python3`, `ruby`, `java` and `javac` are allowed only as `--version`. Every other git command gets a card, because git runs programs named in the repository's own `.git/config` during `status`, `diff` and `log`.
 - A command always gets a card if it contains a newline, a path in the program name, a single `&`, or an unquoted `$`, backtick, `>`, `<`, parenthesis or backslash. The redirections `2>/dev/null`, `>/dev/null` and `2>&1` are the exception, because they only discard output.
 
-If the permission server fails to start, CLUI denies every tool call that needs a card.
+If the permission server fails to start, CLUI refuses to start any run and shows an error. Without the server, Claude Code would apply the user's and the project's own permission rules with no card.
 
 ## Network Surface
 

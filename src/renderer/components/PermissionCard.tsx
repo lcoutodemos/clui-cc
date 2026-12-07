@@ -37,9 +37,10 @@ function formatInput(input?: Record<string, unknown>): string | null {
       parts.push(`${key}: ***`)
       continue
     }
+    // Show the whole value. A cut-off value could hide the part of a command or URL that
+    // matters, and the user approves what the card shows. The box scrolls instead.
     const val = typeof value === 'string' ? value : JSON.stringify(value)
-    const truncated = val.length > 120 ? val.substring(0, 117) + '...' : val
-    parts.push(`${key}: ${truncated}`)
+    parts.push(`${key}: ${val}`)
   }
   return parts.join('\n')
 }
@@ -109,11 +110,11 @@ export function PermissionCard({ tabId, permission, queueLength = 1 }: Props) {
 
           {inputPreview && (
             <pre
-              className="text-[10px] leading-[1.4] px-2 py-1.5 rounded-md overflow-x-auto whitespace-pre-wrap break-all mb-2"
+              className="text-[10px] leading-[1.4] px-2 py-1.5 rounded-md overflow-auto whitespace-pre-wrap break-all mb-2"
               style={{
                 background: colors.codeBg,
                 color: colors.textSecondary,
-                maxHeight: 80,
+                maxHeight: 160,
               }}
             >
               {inputPreview}

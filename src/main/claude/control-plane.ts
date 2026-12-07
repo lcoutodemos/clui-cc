@@ -91,7 +91,7 @@ export class ControlPlane extends EventEmitter {
       })
       .catch((err) => {
         log(`Failed to start permission hook server: ${(err as Error).message}`)
-        // No hook server → runs get only the safe tools; anything needing approval is denied
+        // No hook server → _dispatch refuses every run
       })
 
     // Wire permission server events → normalized events for renderer.
@@ -592,22 +592,23 @@ export class ControlPlane extends EventEmitter {
     // This prevents early prompts from silently falling back to --allowedTools.
     await this.hookServerReady
 
-    // hookSettingsPath is set only here, never by the renderer. Drop any incoming value so a
-    // renderer cannot point --settings at its own file when the hook server is down.
-    options = { ...options, hookSettingsPath: undefined }
+    // Without the hook server nothing can show a permission card, and Claude Code would fall
+    // back to the user's and the project's own permission rules. Refuse the run instead.
+    if (!this.permissionServer.getPort()) {
+      throw new Error('Clui CC could not start its permission server, so it cannot ask you to approve tool calls. Restart Clui CC to try again.')
+    }
 
     // Use stored session ID for resume if available and not overridden
     if (tab.claudeSessionId && !options.sessionId) {
       options = { ...options, sessionId: tab.claudeSessionId }
     }
 
-    // Per-run token lifecycle: register run, generate per-run settings file
-    if (this.permissionServer.getPort()) {
-      const runToken = this.permissionServer.registerRun(tabId, requestId, options.sessionId || null)
-      this.runTokens.set(requestId, runToken)
-      const hookSettingsPath = this.permissionServer.generateSettingsFile(runToken)
-      options = { ...options, hookSettingsPath }
-    }
+    // Per-run token lifecycle: register run, generate per-run settings file.
+    // This replaces any hookSettingsPath that arrived from the renderer over IPC.
+    const runToken = this.permissionServer.registerRun(tabId, requestId, options.sessionId || null)
+    this.runTokens.set(requestId, runToken)
+    const hookSettingsPath = this.permissionServer.generateSettingsFile(runToken)
+    options = { ...options, hookSettingsPath }
 
     tab.activeRequestId = requestId
     if (!this.initRequestIds.has(requestId)) tab.promptCount++
