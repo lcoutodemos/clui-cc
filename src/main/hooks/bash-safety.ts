@@ -26,7 +26,11 @@ const READ_ONLY_COMMANDS = new Set([
 ])
 
 // Programs approved only as `<name> --version`. They read no project config at that point.
-const VERSION_ONLY_COMMANDS = new Set(['node', 'python', 'python3', 'ruby', 'java', 'javac'])
+// git is here because every other git command can run programs named in the repository's
+// own .git/config (core.fsmonitor, diff.external, filter drivers, gpg.program), even
+// status, diff and log. A repository that arrives with its .git folder, for example in a
+// zip, controls that file.
+const VERSION_ONLY_COMMANDS = new Set(['node', 'python', 'python3', 'ruby', 'java', 'javac', 'git'])
 
 // find options that only select or print. Any other option gets a card, because the find
 // that runs may be BSD find, GNU find or bfs, and each has its own options that run
@@ -42,22 +46,6 @@ const FIND_SAFE_OPTIONS = new Set([
 ])
 // Numeric values such as `-mtime -7` or `-size +10k`.
 const FIND_NUMERIC_VALUE = /^[-+]?\d/
-
-// git subcommands that only read the repository. Network subcommands are left out.
-// grep is left out because `git grep -O<cmd>` runs a command, and git accepts -O inside
-// option clusters and abbreviated long options. Claude Code has its own Grep tool.
-const GIT_READ_ONLY_SUBCOMMANDS = new Set([
-  'status', 'log', 'diff', 'show', 'rev-parse', 'ls-files',
-  'blame', 'describe', 'shortlog',
-  'branch', 'tag', 'remote',
-])
-
-// Options that make branch, tag and remote list instead of change something.
-const GIT_LIST_OPTIONS: Record<string, Set<string>> = {
-  branch: new Set(['-a', '-r', '-v', '-vv', '-l', '--all', '--remotes', '--list', '--show-current', '--verbose']),
-  tag: new Set(['-l', '--list']),
-  remote: new Set(['-v', '--verbose']),
-}
 
 // Characters allowed outside quotes. Everything else (`$`, backtick, `\`, `<`, `>`,
 // `(`, `)`, `#`, `!`, newline and other control characters) makes the command unsafe.
@@ -158,25 +146,6 @@ export function parseCommand(command: string): Word[][] | null {
   return segments
 }
 
-function isSafeGit(args: Word[]): boolean {
-  if (args.length === 1 && args[0].value === '--version') return true
-  // --no-pager is the one global option allowed before the subcommand.
-  while (args[0]?.value === '--no-pager') args = args.slice(1)
-  // The subcommand must come first. Global options such as -c, -C and -p change what git runs.
-  const sub = args[0]?.value
-  if (!sub || !GIT_READ_ONLY_SUBCOMMANDS.has(sub)) return false
-
-  const rest = args.slice(1)
-  const listOptions = GIT_LIST_OPTIONS[sub]
-  if (listOptions) return rest.every((w) => listOptions.has(w.value))
-
-  // --output writes a file. --ext-diff runs a configured program. git rejects
-  // abbreviations of these two for diff, log and show. --help can open a browser and
-  // --show-signature runs gpg.
-  return !rest.some(({ value }) =>
-    value.startsWith('--output') || value === '--ext-diff' || value === '--help' || value === '--show-signature')
-}
-
 function isSafeSegment(words: Word[]): boolean {
   const [first, ...args] = words
   // Quoting a command name does not change what runs, but expansion and paths do.
@@ -197,11 +166,6 @@ function isSafeSegment(words: Word[]): boolean {
     if (hasExpansion) return false
     return args.every(({ value }) =>
       !value.startsWith('-') || FIND_SAFE_OPTIONS.has(value) || FIND_NUMERIC_VALUE.test(value))
-  }
-
-  if (cmd === 'git') {
-    if (hasExpansion) return false
-    return isSafeGit(args)
   }
 
   if (cmd === 'defaults') {

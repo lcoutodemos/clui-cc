@@ -30,8 +30,7 @@ CLUI also runs a small set of Bash commands without a card. The rules live in `s
 
 - Each command in the line must be on a list of programs that cannot run other programs, write files or use the network, such as `ls`, `cat`, `grep`, `head`, `wc` and `jq`.
 - `find` is allowed only with options that select or print files, such as `-name`, `-type` and `-maxdepth`.
-- `git` is allowed for `status`, `log`, `diff`, `show`, `blame` and other read-only subcommands. `git branch`, `git tag` and `git remote` are allowed only with listing options.
-- `node`, `python`, `python3`, `ruby`, `java` and `javac` are allowed only as `--version`.
+- `git`, `node`, `python`, `python3`, `ruby`, `java` and `javac` are allowed only as `--version`. Every other git command gets a card, because git runs programs named in the repository's own `.git/config` during `status`, `diff` and `log`.
 - A command always gets a card if it contains a newline, a path in the program name, a single `&`, or an unquoted `$`, backtick, `>`, `<`, parenthesis or backslash. The redirections `2>/dev/null`, `>/dev/null` and `2>&1` are the exception, because they only discard output.
 
 If the permission server fails to start, CLUI denies every tool call that needs a card.
