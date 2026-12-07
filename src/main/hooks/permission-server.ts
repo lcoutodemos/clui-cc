@@ -25,6 +25,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { randomUUID } from 'crypto'
 import { log as _log } from '../logger'
+import { isSafeBashCommand } from './bash-safety'
 const PERMISSION_TIMEOUT_MS = 5 * 60 * 1000 // 5 minutes
 const DEFAULT_PORT = 19836
 const MAX_BODY_SIZE = 1024 * 1024 // 1MB
@@ -35,106 +36,9 @@ const DEBUG = process.env.CLUI_DEBUG === '1'
 // This is the small set of tool classes that map to real, user-meaningful
 // approval moments. Routine internal agent mechanics (Read, Glob, Grep, etc.)
 // are auto-approved via --allowedTools to avoid noisy UX.
-const PERMISSION_REQUIRED_TOOLS = ['Bash', 'Edit', 'Write', 'MultiEdit']
-
-// Bash commands that are clearly read-only and safe to auto-approve.
-// Matches the leading command (before any pipes, semicolons, or &&).
-const SAFE_BASH_COMMANDS = new Set([
-  // Info / help
-  'cat', 'head', 'tail', 'less', 'more', 'wc', 'file', 'stat',
-  'ls', 'pwd', 'echo', 'printf', 'date', 'whoami', 'hostname', 'uname',
-  'which', 'whence', 'where', 'type', 'command',
-  'man', 'help', 'info',
-  // Search
-  'find', 'grep', 'rg', 'ag', 'ack', 'fd', 'fzf', 'locate',
-  // Git read-only
-  'git', // further checked: only read-only subcommands
-  // Env / config
-  'env', 'printenv', 'set',
-  // Package info (read-only)
-  'npm', 'yarn', 'pnpm', 'bun', 'cargo', 'pip', 'pip3', 'go', 'rustup',
-  'node', 'python', 'python3', 'ruby', 'java', 'javac',
-  // Claude CLI (read-only subcommands)
-  'claude',
-  // Disk / system info
-  'df', 'du', 'free', 'top', 'htop', 'ps', 'uptime', 'lsof',
-  'tree', 'realpath', 'dirname', 'basename',
-  // macOS
-  'sw_vers', 'system_profiler', 'defaults', 'mdls', 'mdfind',
-  // Diff / compare
-  'diff', 'cmp', 'comm', 'sort', 'uniq', 'cut', 'awk', 'sed',
-  'jq', 'yq', 'xargs', 'tr',
-])
-
-// Git subcommands that mutate state (not safe to auto-approve)
-const GIT_MUTATING_SUBCOMMANDS = new Set([
-  'push', 'commit', 'merge', 'rebase', 'reset', 'checkout', 'switch',
-  'branch', 'tag', 'stash', 'cherry-pick', 'revert', 'am', 'apply',
-  'clean', 'rm', 'mv', 'restore', 'bisect', 'pull', 'fetch', 'clone',
-  'init', 'submodule', 'worktree', 'gc', 'prune', 'filter-branch',
-])
-
-// Claude subcommands that mutate state
-const CLAUDE_MUTATING_SUBCOMMANDS = new Set([
-  'config', 'login', 'logout',
-])
-
-/** Check if a Bash command string is safe (read-only) */
-function isSafeBashCommand(command: unknown): boolean {
-  if (typeof command !== 'string') return false
-  const trimmed = command.trim()
-  if (!trimmed) return false
-
-  // Extract the first command (before any chaining operators)
-  // Split on ;, &&, ||, | and check each segment
-  const segments = trimmed.split(/\s*(?:;|&&|\|\||[|])\s*/)
-  for (const segment of segments) {
-    const parts = segment.trim().split(/\s+/)
-    const cmd = parts[0]
-    if (!cmd) continue
-
-    // Handle env prefix patterns like: VAR=val command
-    const actualCmd = cmd.includes('=') ? parts[1] : cmd
-    if (!actualCmd) continue
-
-    // Strip path prefix (e.g., /usr/bin/git → git)
-    const base = actualCmd.split('/').pop() || actualCmd
-
-    if (!SAFE_BASH_COMMANDS.has(base)) return false
-
-    // Extra check for git: only allow read-only subcommands
-    if (base === 'git') {
-      const subIdx = cmd.includes('=') ? 2 : 1
-      const sub = parts[subIdx]
-      if (sub && GIT_MUTATING_SUBCOMMANDS.has(sub)) return false
-    }
-
-    // Extra check for claude: only allow read-only subcommands
-    if (base === 'claude') {
-      const subIdx = cmd.includes('=') ? 2 : 1
-      const sub = parts[subIdx]
-      // claude mcp remove, claude config set, etc.
-      if (sub && CLAUDE_MUTATING_SUBCOMMANDS.has(sub)) return false
-      // claude mcp remove specifically
-      if (sub === 'mcp') {
-        const mcpSub = parts[subIdx + 1]
-        if (mcpSub && mcpSub !== 'list' && mcpSub !== 'get' && mcpSub !== '--help') return false
-      }
-    }
-
-    // Extra check for npm/yarn/pnpm/bun: block install/publish/run
-    if (['npm', 'yarn', 'pnpm', 'bun'].includes(base)) {
-      const subIdx = cmd.includes('=') ? 2 : 1
-      const sub = parts[subIdx]
-      if (sub && ['install', 'i', 'add', 'remove', 'uninstall', 'publish', 'run', 'exec', 'dlx', 'npx', 'create', 'init', 'link', 'unlink', 'pack', 'deprecate'].includes(sub)) return false
-    }
-
-    // Block redirections that write to files
-    if (segment.includes('>') && !segment.includes('>/dev/null') && !segment.includes('2>/dev/null') && !segment.includes('2>&1')) return false
-  }
-
-  return true
-}
+// WebFetch is here because a fetched URL can carry data out of the machine.
+// Its card offers a per-domain allow, so each domain is approved once per session.
+const PERMISSION_REQUIRED_TOOLS = ['Bash', 'Edit', 'Write', 'MultiEdit', 'WebFetch']
 
 // Regex matcher for the hook config — intercept dangerous tools + external MCP tools.
 const HOOK_MATCHER = `^(${PERMISSION_REQUIRED_TOOLS.join('|')}|mcp__.*)$`
@@ -211,6 +115,8 @@ interface PendingRequest {
   timeout: ReturnType<typeof setTimeout>
   questionId: string
   runToken: string
+  /** Decision IDs the card offered for this request. Any other decision is denied. */
+  offeredDecisions: Set<string>
 }
 
 interface RunRegistration {
@@ -365,6 +271,14 @@ export class PermissionServer extends EventEmitter {
       return true
     }
 
+    // Fail-closed: a decision must be one the card offered. This stops a caller from
+    // sending 'allow-session' for Bash, which would approve every later Bash command.
+    if (!pending.offeredDecisions.has(decision)) {
+      log(`Decision "${decision}" was not offered for [${questionId}] — denying (fail-closed)`)
+      pending.resolve({ decision: 'deny', reason: `Decision not offered: ${decision}` })
+      return true
+    }
+
     const toolName = pending.toolRequest.tool_name
     const sessionId = pending.toolRequest.session_id
 
@@ -406,6 +320,15 @@ export class PermissionServer extends EventEmitter {
         { id: 'allow', label: 'Allow Once', kind: 'allow' },
         { id: 'deny', label: 'Deny', kind: 'deny' },
       ]
+    }
+
+    // WebFetch: allow this domain for the rest of the session, never every domain.
+    if (toolName === 'WebFetch') {
+      const domain = extractDomain(toolInput?.url)
+      const options: PermissionOption[] = [{ id: 'allow', label: 'Allow Once', kind: 'allow' }]
+      if (domain) options.push({ id: 'allow-domain', label: `Allow ${domain} for Session`, kind: 'allow' })
+      options.push({ id: 'deny', label: 'Deny', kind: 'deny' })
+      return options
     }
 
     // Edit, Write, MultiEdit, mcp__* — session-scoped allow is safe
@@ -579,16 +502,17 @@ export class PermissionServer extends EventEmitter {
         resolve({ decision: 'deny', reason: 'Permission timed out after 5 minutes' })
       }, PERMISSION_TIMEOUT_MS)
 
+      // Get tool-specific options for the permission card
+      const options = this.getOptionsForTool(toolName, toolRequest.tool_input)
+
       this.pendingRequests.set(questionId, {
         toolRequest,
         resolve,
         timeout,
         questionId,
         runToken: urlToken,
+        offeredDecisions: new Set(options.map((o) => o.id)),
       })
-
-      // Get tool-specific options for the permission card
-      const options = this.getOptionsForTool(toolName, toolRequest.tool_input)
 
       // Emit with direct tabId from registration — no session_id lookup needed
       this.emit('permission-request', questionId, toolRequest, registration.tabId, options)

@@ -109,6 +109,7 @@ Renderer changes update instantly. Main-process changes require restarting `npm 
 | `npm run build` | Production build (no packaging) |
 | `npm run dist` | Package as macOS `.app` into `release/` |
 | `npm run doctor` | Run environment diagnostic |
+| `npm test` | Run the Bash permission tests (needs Node 23.6 or later, which runs TypeScript files directly) |
 
 </details>
 

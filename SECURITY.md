@@ -22,6 +22,19 @@ CLUI runs entirely on your local machine. Key security properties:
 - **CLAUDECODE env var** is explicitly removed from all spawned subprocesses to prevent credential leakage.
 - **Preload isolation** — the renderer has no direct access to Node.js APIs; all IPC goes through a typed `window.clui` bridge.
 
+## Which tool calls run without a permission card
+
+In ask mode, CLUI shows a permission card before Bash, Edit, Write, MultiEdit, WebFetch and MCP tool calls. Read, Glob, Grep, LS, WebSearch, Agent, Task, TodoWrite and Notebook run without a card.
+
+CLUI also runs a small set of Bash commands without a card. The rules live in `src/main/hooks/bash-safety.ts`:
+
+- Each command in the line must be on a list of programs that cannot run other programs, write files or use the network, such as `ls`, `cat`, `grep`, `head`, `wc` and `jq`.
+- `find` is allowed only with options that select or print files, such as `-name`, `-type` and `-maxdepth`.
+- `git`, `node`, `python`, `python3`, `ruby`, `java` and `javac` are allowed only as `--version`. Every other git command gets a card, because git runs programs named in the repository's own `.git/config` during `status`, `diff` and `log`.
+- A command always gets a card if it contains a newline, a path in the program name, a single `&`, or an unquoted `$`, backtick, `>`, `<`, parenthesis or backslash. The redirections `2>/dev/null`, `>/dev/null` and `2>&1` are the exception, because they only discard output.
+
+If the permission server fails to start, CLUI refuses to start any run and shows an error. Without the server, Claude Code would apply the user's and the project's own permission rules with no card.
+
 ## Network Surface
 
 | Endpoint | Direction | Purpose |

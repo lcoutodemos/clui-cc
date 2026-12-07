@@ -46,14 +46,7 @@ const SAFE_TOOLS = [
   'TodoRead', 'TodoWrite',
   'Agent', 'Task', 'TaskOutput',
   'Notebook',
-  'WebSearch', 'WebFetch',
-]
-
-// All tools to pre-approve when NO hook server is available (fallback path).
-// Includes safe + dangerous tools so nothing is silently denied.
-const DEFAULT_ALLOWED_TOOLS = [
-  'Bash', 'Edit', 'Write', 'MultiEdit',
-  ...SAFE_TOOLS,
+  'WebSearch',
 ]
 
 function log(msg: string): void {
@@ -159,25 +152,22 @@ export class RunManager extends EventEmitter {
       }
     }
 
-    if (options.hookSettingsPath) {
-      // CLUI-scoped hook settings: the PreToolUse HTTP hook handles permissions
-      // for dangerous tools (Bash, Edit, Write, MultiEdit).
-      // Auto-approve safe tools so they don't trigger the permission card.
-      args.push('--settings', options.hookSettingsPath)
-      const safeAllowed = [
-        ...SAFE_TOOLS,
-        ...(options.allowedTools || []),
-      ]
-      args.push('--allowedTools', safeAllowed.join(','))
-    } else {
-      // Fallback: no hook server available.
-      // Pre-approve common tools so they run without being silently denied.
-      const allAllowed = [
-        ...DEFAULT_ALLOWED_TOOLS,
-        ...(options.allowedTools || []),
-      ]
-      args.push('--allowedTools', allAllowed.join(','))
+    // Only SAFE_TOOLS are pre-approved. options.allowedTools comes from the renderer over
+    // IPC and is ignored, so the renderer cannot pre-approve a tool that needs a card.
+    if (options.allowedTools?.length) {
+      log(`Ignoring renderer-supplied allowedTools: ${options.allowedTools.join(',')}`)
     }
+
+    // CLUI-scoped hook settings: the PreToolUse HTTP hook handles permissions
+    // for dangerous tools (Bash, Edit, Write, MultiEdit, WebFetch, mcp__*).
+    // Without it, Claude Code would apply the user's and the project's own permission
+    // rules with no card, so a run never starts without the hook.
+    if (!options.hookSettingsPath) {
+      throw new Error('No permission hook settings for this run — refusing to start')
+    }
+    args.push('--settings', options.hookSettingsPath)
+    // Auto-approve safe tools so they don't trigger the permission card.
+    args.push('--allowedTools', SAFE_TOOLS.join(','))
     if (options.maxTurns) {
       args.push('--max-turns', String(options.maxTurns))
     }
