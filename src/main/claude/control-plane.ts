@@ -91,7 +91,7 @@ export class ControlPlane extends EventEmitter {
       })
       .catch((err) => {
         log(`Failed to start permission hook server: ${(err as Error).message}`)
-        // No hook server → dispatch falls back to --allowedTools
+        // No hook server → runs get only the safe tools; anything needing approval is denied
       })
 
     // Wire permission server events → normalized events for renderer.
@@ -591,6 +591,10 @@ export class ControlPlane extends EventEmitter {
     // Wait for the permission hook server to be ready (or failed).
     // This prevents early prompts from silently falling back to --allowedTools.
     await this.hookServerReady
+
+    // hookSettingsPath is set only here, never by the renderer. Drop any incoming value so a
+    // renderer cannot point --settings at its own file when the hook server is down.
+    options = { ...options, hookSettingsPath: undefined }
 
     // Use stored session ID for resume if available and not overridden
     if (tab.claudeSessionId && !options.sessionId) {
